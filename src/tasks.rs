@@ -18,8 +18,8 @@ pub enum Event {
     Applied(anyhow::Result<Definition>),
     Catalog(u64, anyhow::Result<Catalog>),
     Detail(u64, anyhow::Result<Anime>),
-    Sources(u64, anyhow::Result<Sources>),
-    Quick(Anime, Episode, anyhow::Result<Sources>),
+    PlaybackSources(Anime, Episode, String, anyhow::Result<Sources>),
+    DownloadSources(u64, Anime, Episode, String, anyhow::Result<Sources>),
     Played(History, Result<player::Confirmation, player::Failure>),
     FilePlayed(Result<player::Confirmation, player::Failure>),
     Planned(String, PathBuf),
@@ -110,18 +110,17 @@ impl Tasks {
             this.bus.send(Event::Detail(request, result));
         });
     }
-    pub fn sources(&self, request: u64, d: Definition, episode: Episode, quick: Option<Anime>) {
+    pub fn sources(&self, d: Definition, anime: Anime, episode: Episode, language: String, download_request: Option<u64>) {
         let this = self.clone();
         self.handle.spawn(async move {
             let result = async {
                 let html = network::text(&this.client, &episode.url, &d.base_url).await?;
                 tokio::task::spawn_blocking(move || parser::sources(&html, &d)).await?
-            }
-            .await;
-            if let Some(anime) = quick {
-                this.bus.send(Event::Quick(anime, episode, result));
+            }.await;
+            if let Some(request) = download_request {
+                this.bus.send(Event::DownloadSources(request, anime, episode, language, result));
             } else {
-                this.bus.send(Event::Sources(request, result));
+                this.bus.send(Event::PlaybackSources(anime, episode, language, result));
             }
         });
     }

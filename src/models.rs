@@ -47,6 +47,12 @@ impl Sources {
         langs.dedup();
         langs
     }
+    /// Use the preferred language when available, otherwise the first available one.
+    pub fn preferred_language(&self, preference: &str) -> Option<String> {
+        let languages = self.languages();
+        languages.iter().find(|lang| lang.as_str() == preference)
+            .or_else(|| languages.first()).cloned()
+    }
     /// MP4Upload first, then the requested category and finally the other
     /// category. Keep source order within each priority and never mix languages.
     pub fn candidates(&self, lang: &str, download: bool) -> Vec<Server> {
@@ -92,7 +98,10 @@ pub struct Browse {
 pub struct Settings {
     pub download_dir: PathBuf,
     pub player: String,
+    #[serde(default = "default_language")]
+    pub language: String,
 }
+fn default_language() -> String { "SUB".into() }
 impl Default for Settings {
     fn default() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -101,6 +110,7 @@ impl Default for Settings {
                 .unwrap_or_else(|| home.join("Videos"))
                 .join("AniLinux"),
             player: "auto".into(),
+            language: default_language(),
         }
     }
 }

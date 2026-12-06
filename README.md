@@ -2,7 +2,7 @@
 
 **Aplicación 0.1.1 — corrección de reproducción.** Consulta [CAMBIOS-0.1.1.md](CAMBIOS-0.1.1.md) si vienes de la entrega inicial. Esta corrección requiere recompilar la aplicación; no se distribuye mediante la actualización de la fuente.
 
-Cliente **nativo de escritorio para Linux**, escrito en Rust con **egui / eframe** y renderizado OpenGL. Explora AnimeAV1, abre episodios en un reproductor externo y guarda vídeos para verlos sin conexión. No usa Electron, WebViews, APKs ni cuentas de usuario.
+Cliente **nativo de escritorio para Linux**, escrito en Rust con **egui / eframe** y renderizado OpenGL. Explora el catálogo, abre episodios en un reproductor externo y guarda vídeos para verlos sin conexión. No usa Electron, WebViews, APKs ni cuentas de usuario.
 
 > Este es un proyecto funcional inicial, no una garantía de compatibilidad permanente con todos los alojamientos. Usa solamente contenido que tengas autorización para reproducir o descargar. No implementa evasión de DRM, CAPTCHA, autenticación ni restricciones de acceso.
 
@@ -64,11 +64,11 @@ En las tres distribuciones, la compilación es la misma: `cargo build --release 
 2. **Catálogo** ofrece tarjetas con portada, búsqueda remota, géneros y paginación. El historial de búsqueda empieza vacío y guarda únicamente lo que escribas; puedes borrarlo.
 3. **En emisión** consulta el filtro real de emisión de la fuente.
 4. Al abrir una tarjeta se consulta la ficha: portada/banner, descripción, año/tipo si existen, géneros y episodios ordenados.
-5. Pulsa un episodio o «Ver primer episodio» para elegir **idioma**. **DUB solo aparece cuando el episodio tiene enlaces DUB**. No se infiere doblaje del título ni se crea un botón DUB vacío.
-6. **Reproducir** resuelve el enlace antes de enviarlo a mpv o VLC. No confunde la página de un embed con un archivo de vídeo.
-7. El **interruptor de cada episodio inicia una descarga real**, usando SUB cuando existe o el primer idioma disponible y priorizando MP4Upload. Actívalo desde la ficha para una descarga rápida; para escoger otro idioma usa el diálogo del episodio. Apagar un interruptor activo cancela la descarga; un episodio terminado permanece marcado.
+5. Pulsa la tarjeta de un episodio, «Continuar» o «Ver primer episodio» para reproducirlo directamente, sin ventana emergente. En Opciones puedes elegir SUB o DUB; si no existe el idioma preferido se utiliza el idioma disponible.
+6. La aplicación resuelve el enlace antes de enviarlo a mpv o VLC. No confunde la página de un embed con un archivo de vídeo.
+7. El **interruptor de cada episodio inicia una descarga**, usando el idioma preferido cuando esté disponible y priorizando MP4Upload. Apagarlo mientras se prepara o se descarga cancela la operación; un episodio terminado permanece marcado.
 8. **Descargas** muestra cola, progreso cuando el servidor lo proporciona, cancelación y reproducción local. Solo se ejecutan tres descargas a la vez. Quitar un elemento de la lista no borra el archivo.
-9. **Opciones** permite elegir la carpeta y el reproductor. La carpeta se crea al descargar. Usa una ruta absoluta o `~/…`.
+9. **Opciones** permite elegir la carpeta, el reproductor y el idioma preferido. La carpeta se crea al descargar. Usa una ruta absoluta o `~/…`.
 
 ### Reproducción y descargas
 
@@ -201,8 +201,8 @@ cargo run --locked --example probe
 - Las **18 pruebas automatizadas** no dependen de Internet. Cubren literales/escapes, episodios fraccionarios y ordenados, paginación, búsqueda codificada, idiomas reales, DUB vacío, fallback HTML, entrada inválida, versiones, SHA-256 vacío/válido/incorrecto, activación atómica con respaldo y conservación tras fallos, descarga HTTP contra servidor de prueba, rechazo de HTML y nombres seguros.
 - Hay además **3 pruebas de integración optativas** con mpv real: reproducción local, streaming HTTP y rechazo de un HTTP 404 sin anunciar éxito. En esta revisión se ejecutaron las tres con mpv 0.40.0, X11 virtual, vídeo sintético sin audio y OpenGL por software. No implican una prueba en el equipo del usuario ni de cada alojamiento externo. Las instrucciones están en `CAMBIOS-0.1.1.md`.
 - `probe` sí necesita red: consulta catálogo, abre una ficha obtenida dinámicamente, lee los servidores de su primer episodio y resuelve el preferido. No lanza un reproductor ni descarga un episodio entero. Opcionalmente acepta una URL de ficha como argumento para desarrollo.
-- En la preparación del proyecto se compilaron los objetivos, se ejecutaron las pruebas y se arrancó la GUI real en X11 virtual con OpenGL por software. También se consultó AnimeAV1 realmente y se validó la resolución del manifiesto HLS.
+- En la preparación del proyecto se compilaron los objetivos, se ejecutaron las pruebas y se arrancó la GUI real en X11 virtual con OpenGL por software. También se consultó la fuente realmente y se validó la resolución del manifiesto HLS.
 - **No se ha verificado reproducción audiovisual completa ni una descarga completa de cada alojamiento externo.** La prueba HTTP local no implica que todos los enlaces de terceros funcionen. Tampoco se ha probado físicamente cada distribución, controlador gráfico o compositor Wayland.
-- Si AnimeAV1 responde con un bloqueo o cambia su estructura, la aplicación muestra el error y conserva la fuente local; no intenta eludir protecciones.
+- Si la fuente responde con un bloqueo o cambia su estructura, la aplicación muestra el error y conserva la fuente local; no intenta eludir protecciones.
 
 Licencia MIT para el código de AniLinux. Los contenidos y marcas de terceros no están incluidos ni cubiertos por esta licencia.

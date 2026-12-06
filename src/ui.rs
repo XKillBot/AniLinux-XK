@@ -7,7 +7,7 @@ use crate::{
 };
 use egui::{Color32, RichText, Vec2};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -28,11 +28,25 @@ enum Page {
     Settings,
     Detail,
 }
-struct Picker {
-    anime: Anime,
-    episode: Episode,
-    sources: Option<Sources>,
-    language: String,
+// Each preparation has its own ID: a canceled, late response cannot start a
+// newer download for the same episode.
+#[derive(Default)]
+struct PendingDownloads {
+    next: u64,
+    requests: HashMap<String, u64>,
+}
+impl PendingDownloads {
+    fn start(&mut self, url: &str) -> Option<u64> {
+        if self.requests.contains_key(url) { return None; }
+        self.next = self.next.wrapping_add(1);
+        self.requests.insert(url.to_owned(), self.next);
+        Some(self.next)
+    }
+    fn cancel(&mut self, url: &str) -> bool { self.requests.remove(url).is_some() }
+    fn finish(&mut self, url: &str, request: u64) -> bool {
+        if self.requests.get(url) == Some(&request) { self.requests.remove(url); true } else { false }
+    }
+    fn contains(&self, url: &str) -> bool { self.requests.contains_key(url) }
 }
 
 pub struct AniLinux {
@@ -45,13 +59,11 @@ pub struct AniLinux {
     browse: Browse,
     catalog: Catalog,
     detail: Option<Anime>,
-    picker: Option<Picker>,
     search: String,
     folder: String,
     images: Images,
     catalog_seq: u64,
     detail_seq: u64,
-    sources_seq: u64,
     loading: bool,
     detail_loading: bool,
     update: Option<Manifest>,
@@ -60,7 +72,7 @@ pub struct AniLinux {
     notice: Option<(String, Instant)>,
     error: Option<String>,
     jobs: HashMap<String, CancellationToken>,
-    quick_pending: HashSet<String>,
+    quick_pending: PendingDownloads,
     playing: bool,
     show_episodes: bool,
     descending: bool,
@@ -121,12 +133,10 @@ impl AniLinux {
             },
             catalog: Catalog::default(),
             detail: None,
-            picker: None,
             search: String::new(),
             images: Images::default(),
             catalog_seq: 0,
             detail_seq: 0,
-            sources_seq: 0,
             loading: true,
             detail_loading: false,
             update: None,
@@ -135,7 +145,7 @@ impl AniLinux {
             notice: None,
             error: None,
             jobs: HashMap::new(),
-            quick_pending: HashSet::new(),
+            quick_pending: PendingDownloads::default(),
             playing: false,
             show_episodes: true,
             descending: false,
@@ -158,8 +168,6 @@ impl AniLinux {
     }
     fn navigate(&mut self, page: Page) {
         self.page = page;
-        self.picker = None;
-        self.sources_seq += 1;
         if matches!(page, Page::Home | Page::Catalog | Page::Releases) {
             self.browse = Browse {
                 home: page == Page::Home,
@@ -196,25 +204,18 @@ impl AniLinux {
         self.page = Page::Detail;
         self.show_episodes = true;
     }
-    fn pick(&mut self, anime: Anime, episode: Episode) {
-        self.sources_seq += 1;
-        self.tasks.sources(
-            self.sources_seq,
-            self.definition.clone(),
-            episode.clone(),
-            None,
-        );
-        self.picker = Some(Picker {
-            anime,
-            episode,
-            sources: None,
-            language: String::new(),
-        });
+    fn play_episode(&mut self, anime: Anime, episode: Episode) {
+        if self.playing {
+            self.toast("Ya se está abriendo un episodio.");
+            return;
+        }
+        self.playing = true;
+        self.toast("Preparando reproducción…");
+        self.tasks.sources(self.definition.clone(), anime, episode, self.state.settings.language.clone(), None);
     }
     fn quick_download(&mut self, anime: Anime, episode: Episode) {
-        if self.quick_pending.insert(episode.url.clone()) {
-            self.tasks
-                .sources(0, self.definition.clone(), episode, Some(anime));
+        if let Some(request) = self.quick_pending.start(&episode.url) {
+            self.tasks.sources(self.definition.clone(), anime, episode, self.state.settings.language.clone(), Some(request));
             self.toast("Preparando descarga…");
         }
     }
@@ -285,21 +286,28 @@ impl AniLinux {
                     self.detail_loading = false;
                     match result { Ok(a) => self.detail = Some(a), Err(_) => self.error = Some("No se pudo abrir esta ficha. Vuelve a intentarlo o comprueba las actualizaciones de la fuente.".into()) }
                 }
-                Event::Sources(id,result) if id == self.sources_seq => {
+                Event::PlaybackSources(anime, episode, language, result) => {
                     match result {
-                        Ok(s) => if let Some(p) = &mut self.picker {
-                            p.language = s.languages().first().cloned().unwrap_or_default(); p.sources = Some(s);
+                        Ok(sources) => if let Some(lang) = sources.preferred_language(&language) {
+                            self.tasks.play(self.definition.clone(), anime, episode, sources.candidates(&lang, false), self.state.settings.player.clone());
+                        } else {
+                            self.playing = false;
+                            self.toast("Este episodio no tiene servidores disponibles.");
                         },
-                        Err(_) => { self.picker = None; self.toast("Este episodio no tiene servidores disponibles o no se pudo consultar."); }
+                        Err(_) => {
+                            self.playing = false;
+                            self.toast("No se pudieron consultar los servidores del episodio.");
+                        }
                     }
                 }
-                Event::Quick(a,ep,result) => {
-                    self.quick_pending.remove(&ep.url);
-                    if let Ok(s) = result {
-                        if let Some(lang) = s.languages().first().cloned() {
-                            self.download(a, ep, s.candidates(&lang, true), lang);
-                        }
-                    } else { self.toast("No se pudo consultar los servidores para la descarga."); }
+                Event::DownloadSources(request, anime, episode, language, result) => {
+                    if !self.quick_pending.finish(&episode.url, request) { continue; }
+                    match result {
+                        Ok(sources) => if let Some(lang) = sources.preferred_language(&language) {
+                            self.download(anime, episode, sources.candidates(&lang, true), lang);
+                        } else { self.toast("Este episodio no tiene servidores disponibles."); },
+                        Err(_) => self.toast("No se pudieron consultar los servidores para la descarga."),
+                    }
                 }
                 Event::Update(m) => self.update = m,
                 Event::UpdateFailed => self.update_notice = "No se pudieron comprobar las actualizaciones. La fuente local sigue disponible.".into(),
@@ -308,7 +316,7 @@ impl AniLinux {
                     match result {
                         Ok(d) => {
                             self.definition = d; self.update = None; self.update_notice.clear();
-                            self.sources_seq += 1; self.picker = None; self.detail_seq += 1; self.detail_loading = false;
+                            self.detail_seq += 1; self.detail_loading = false;
                             if self.page == Page::Detail {
                                 if let Some(a) = self.detail.clone() { self.open(a); }
                             } else { self.refresh(); }
@@ -520,7 +528,6 @@ impl AniLinux {
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.label(RichText::new("AnimeAV1").size(12.0).color(MUTED));
                     if !self.jobs.is_empty() {
                         ui.label(
                             RichText::new(format!("{} en la cola", self.jobs.len()))
@@ -783,14 +790,14 @@ impl AniLinux {
                             )
                             .clicked()
                         {
-                            self.pick(a.clone(), ep);
+                            self.play_episode(a.clone(), ep);
                         }
                     } else if let Some(ep) = a.episodes.first() {
                         if ui
                             .button(RichText::new("Ver primer episodio").color(CYAN))
                             .clicked()
                         {
-                            self.pick(a.clone(), ep.clone());
+                            self.play_episode(a.clone(), ep.clone());
                         }
                     }
                     if ui
@@ -821,7 +828,7 @@ impl AniLinux {
                     self.descending = !self.descending;
                 }
             });
-            ui.label(RichText::new("Selecciona un episodio para elegir idioma. El interruptor inicia o cancela la descarga.").size(12.0).color(MUTED));
+            ui.label(RichText::new("Pulsa un episodio para reproducirlo. El interruptor inicia o cancela la descarga.").size(12.0).color(MUTED));
             if a.episodes.is_empty() && !self.detail_loading {
                 ui.label("Aún no hay episodios publicados.");
             }
@@ -855,47 +862,28 @@ impl AniLinux {
                     } else if pending {
                         "Preparando…"
                     } else {
-                        "Ver idiomas y opciones"
+                        "Reproducir episodio"
                     };
-                    egui::Frame::new()
-                        .fill(CARD)
-                        .corner_radius(8)
-                        .inner_margin(10)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                if ui.available_width() > 460.0 {
-                                    self.image(ui, &ep.thumbnail, egui::vec2(110.0, 62.0));
-                                }
-                                let name = if ep.title.is_empty() {
-                                    format!("Episodio {}", ep.number)
-                                } else {
-                                    format!("{} · {}", ep.number, ep.title)
-                                };
-                                let response = ui.add_sized(
-                                    [(ui.available_width() - 80.0).max(50.0), 62.0],
-                                    egui::Button::new(
-                                        RichText::new(format!("{name}\n{subtitle}")).color(CYAN),
-                                    )
-                                    .frame(false),
-                                );
-                                if response.clicked() {
-                                    self.pick(a.clone(), ep.clone());
-                                }
-                                let mut enabled = complete || active || pending;
-                                let response = ui
-                                    .add_enabled_ui(!complete && !pending, |ui| {
-                                        toggle(ui, &mut enabled)
-                                    })
-                                    .inner;
-                                if response.changed() {
-                                    if active {
-                                        self.cancel_episode(&ep);
-                                    } else {
-                                        self.quick_download(a.clone(), ep.clone());
-                                    }
-                                }
-                            });
-                        });
+                    let name = if ep.title.is_empty() {
+                        format!("Episodio {}", ep.number)
+                    } else {
+                        format!("{} · {}", ep.number, ep.title)
+                    };
+                    let row = episode_row(ui, &name, subtitle, complete, active || pending, |ui| {
+                        self.image(ui, &ep.thumbnail, egui::vec2(110.0, 62.0));
+                    });
+                    if row.changed {
+                        if pending {
+                            self.quick_pending.cancel(&ep.url);
+                            self.toast("Descarga cancelada.");
+                        } else if active {
+                            self.cancel_episode(&ep);
+                        } else {
+                            self.quick_download(a.clone(), ep.clone());
+                        }
+                    } else if row.play {
+                        self.play_episode(a.clone(), ep.clone());
+                    }
                 });
             }
         }
@@ -1012,10 +1000,20 @@ impl AniLinux {
         if old != self.state.settings.player {
             self.dirty = true;
         }
+        ui.add_space(18.0);
+        ui.label("Idioma preferido");
+        let old_language = self.state.settings.language.clone();
+        egui::ComboBox::from_id_salt("language")
+            .selected_text(&old_language)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.state.settings.language, "SUB".into(), "SUB");
+                ui.selectable_value(&mut self.state.settings.language, "DUB".into(), "DUB");
+            });
+        if old_language != self.state.settings.language { self.dirty = true; }
+        ui.label(RichText::new("Si no está disponible, se usa el otro idioma del episodio.").small().color(MUTED));
         ui.add_space(24.0);
         ui.separator();
         ui.heading("Fuente de contenido");
-        ui.label("AnimeAV1");
         if !self.update_notice.is_empty() {
             ui.label(RichText::new(&self.update_notice).color(MUTED));
         } else {
@@ -1031,75 +1029,45 @@ impl AniLinux {
             .color(MUTED),
         );
     }
-    fn picker(&mut self, ctx: &egui::Context) {
-        let Some(mut p) = self.picker.take() else {
-            return;
-        };
-        let mut open = true;
-        let mut action = None;
-        egui::Window::new(format!("Episodio {}", p.episode.number))
-            .id(egui::Id::new("episode-picker"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(480.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(RichText::new(&p.anime.title).size(20.0).strong());
-                if let Some(s) = &p.sources {
-                    ui.horizontal(|ui| {
-                        ui.label("Idioma");
-                        for lang in s.languages() {
-                            if ui.selectable_label(p.language == lang, &lang).clicked() {
-                                p.language = lang;
-                            }
-                        }
-                    });
-                    let play_servers = s.candidates(&p.language, false);
-                    let download_servers = s.candidates(&p.language, true);
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(!self.playing && !play_servers.is_empty(),
-                            egui::Button::new(RichText::new(if self.playing { "Abriendo…" } else { "Reproducir" }).color(CYAN)))
-                            .clicked() {
-                            action = Some((false, play_servers));
-                        }
-                        if ui.add_enabled(!download_servers.is_empty(), egui::Button::new("Descargar")).clicked() {
-                            action = Some((true, download_servers));
-                        }
-                    });
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Consultando servidores…");
-                    });
-                }
-            });
-        if let Some((download, servers)) = action {
-            if download {
-                self.download(
-                    p.anime.clone(),
-                    p.episode.clone(),
-                    servers,
-                    p.language.clone(),
-                );
-            } else {
-                self.playing = true;
-                self.tasks.play(
-                    self.definition.clone(),
-                    p.anime.clone(),
-                    p.episode.clone(),
-                    servers,
-                    self.state.settings.player.clone(),
-                );
-            }
-        }
-        if open {
-            self.picker = Some(p);
-        } else {
-            self.sources_seq += 1;
-        }
-    }
+
+}
+struct EpisodeRowResponse {
+    play: bool,
+    changed: bool,
+    #[cfg(test)]
+    play_rect: egui::Rect,
+    #[cfg(test)]
+    switch_rect: egui::Rect,
+}
+/// The switch owns its area; the rest of the frame is the playback target.
+fn episode_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    subtitle: &str,
+    complete: bool,
+    active: bool,
+    image: impl FnOnce(&mut egui::Ui),
+) -> EpisodeRowResponse {
+    let mut switch_rect = egui::Rect::NOTHING;
+    let mut changed = false;
+    let frame = egui::Frame::new().fill(CARD).corner_radius(8).inner_margin(10).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            if ui.available_width() > 460.0 { image(ui); }
+            ui.add_sized(
+                [(ui.available_width() - 58.0).max(0.0), 62.0],
+                egui::Label::new(RichText::new(format!("{name}\n{subtitle}")).color(CYAN)),
+            );
+            let mut enabled = complete || active;
+            let response = ui.add_enabled_ui(!complete, |ui| toggle(ui, &mut enabled)).inner;
+            switch_rect = response.rect;
+            changed = response.changed();
+        });
+    }).response;
+    let play_rect = egui::Rect::from_min_max(frame.rect.min, egui::pos2(switch_rect.left().max(frame.rect.left()), frame.rect.bottom()));
+    let play = ui.interact(play_rect, ui.id().with("episode-play"), egui::Sense::click())
+        .on_hover_text("Reproducir episodio").clicked();
+    EpisodeRowResponse { play, changed, #[cfg(test)] play_rect, #[cfg(test)] switch_rect }
 }
 fn toggle(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(46.0, 26.0), egui::Sense::click());
@@ -1191,7 +1159,6 @@ impl eframe::App for AniLinux {
                         Page::Settings => self.settings_view(ui),
                     });
             });
-        self.picker(ctx);
         if self.dirty && self.saved.elapsed() > Duration::from_millis(500) {
             self.tasks.save(&self.state);
             self.dirty = false;
@@ -1217,5 +1184,63 @@ impl eframe::App for AniLinux {
         if let Ok(mut snapshot) = self.final_state.lock() {
             *snapshot = self.state.clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_preparation_cannot_start_a_later_request() {
+        let mut pending = PendingDownloads::default();
+        let first = pending.start("episode").unwrap();
+        assert!(pending.cancel("episode"));
+        let second = pending.start("episode").unwrap();
+        assert_ne!(first, second);
+        assert!(!pending.finish("episode", first));
+        assert!(pending.contains("episode"));
+        assert!(pending.finish("episode", second));
+        assert!(!pending.contains("episode"));
+    }
+
+    fn draw(ctx: &egui::Context, events: Vec<egui::Event>, complete: bool, active: bool) -> EpisodeRowResponse {
+        let mut result = None;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                result = Some(episode_row(ui, "Episodio 1", "Reproducir episodio", complete, active, |ui| {
+                    ui.allocate_exact_size(egui::vec2(110.0, 62.0), egui::Sense::hover());
+                }));
+            });
+        });
+        result.unwrap()
+    }
+    fn click(ctx: &egui::Context, point: egui::Pos2, complete: bool, active: bool) -> EpisodeRowResponse {
+        let button = |pressed| egui::Event::PointerButton { pos: point, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+        draw(ctx, vec![egui::Event::PointerMoved(point), button(true)], complete, active);
+        draw(ctx, vec![button(false)], complete, active)
+    }
+    #[test]
+    fn episode_and_switch_have_separate_click_targets() {
+        let ctx = egui::Context::default();
+        let row = draw(&ctx, vec![], false, false);
+        let image = egui::pos2(row.play_rect.left() + 20.0, row.play_rect.center().y);
+        let played = click(&ctx, image, false, false);
+        assert!(played.play);
+        assert!(!played.changed);
+        let switched = click(&ctx, row.switch_rect.center(), false, false);
+        assert!(!switched.play);
+        assert!(switched.changed);
+        let cancelled = click(&ctx, row.switch_rect.center(), false, true);
+        assert!(!cancelled.play);
+        assert!(cancelled.changed);
+        let disabled = click(&ctx, row.switch_rect.center(), true, false);
+        assert!(!disabled.play);
+        assert!(!disabled.changed);
     }
 }

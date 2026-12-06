@@ -115,3 +115,17 @@ fn search_and_genre_are_url_encoded() -> anyhow::Result<()> {
     assert_eq!(pairs.get("genre").map(|s| s.as_ref()), Some("3"));
     Ok(())
 }
+
+#[test]
+fn preferred_language_falls_back_and_old_settings_remain_compatible() -> anyhow::Result<()> {
+    use anilinux::models::Settings;
+    let settings: Settings = serde_json::from_str(r#"{"download_dir":"/tmp","player":"auto"}"#)?;
+    assert_eq!(settings.language, "SUB");
+    let d = extension_manager::bundled()?;
+    let sources = parser::sources(&page(r#"{embeds:{SUB:[{server:'A',url:'https://example.org/a'}],DUB:[{server:'B',url:'https://example.org/b'}]}}"#), &d)?;
+    assert_eq!(sources.preferred_language("SUB").as_deref(), Some("SUB"));
+    assert_eq!(sources.preferred_language("DUB").as_deref(), Some("DUB"));
+    let only_dub = parser::sources(&page(r#"{embeds:{DUB:[{server:'B',url:'https://example.org/b'}]}}"#), &d)?;
+    assert_eq!(only_dub.preferred_language("SUB").as_deref(), Some("DUB"));
+    Ok(())
+}
