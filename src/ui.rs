@@ -1065,8 +1065,23 @@ fn episode_row(
         });
     }).response;
     let play_rect = egui::Rect::from_min_max(frame.rect.min, egui::pos2(switch_rect.left().max(frame.rect.left()), frame.rect.bottom()));
-    let play = ui.interact(play_rect, ui.id().with("episode-play"), egui::Sense::click())
-        .on_hover_text("Reproducir episodio").clicked();
+    // Cover the remaining frame around the switch too, without overlapping it.
+    let right = frame.rect.right().max(switch_rect.right());
+    let top = frame.rect.top().min(switch_rect.top());
+    let bottom = frame.rect.bottom().max(switch_rect.bottom());
+    let regions = [
+        play_rect,
+        egui::Rect::from_min_max(egui::pos2(switch_rect.left(), top), egui::pos2(right, switch_rect.top())),
+        egui::Rect::from_min_max(egui::pos2(switch_rect.left(), switch_rect.bottom()), egui::pos2(right, bottom)),
+        egui::Rect::from_min_max(egui::pos2(switch_rect.right(), switch_rect.top()), egui::pos2(right, switch_rect.bottom())),
+    ];
+    let mut play = false;
+    for (i, rect) in regions.into_iter().enumerate() {
+        if rect.is_positive() {
+            play |= ui.interact(rect, ui.id().with(("episode-play", i)), egui::Sense::click())
+                .on_hover_text("Reproducir episodio").clicked();
+        }
+    }
     EpisodeRowResponse { play, changed, #[cfg(test)] play_rect, #[cfg(test)] switch_rect }
 }
 fn toggle(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
