@@ -16,7 +16,7 @@ sudo apt install -y build-essential pkg-config \
   libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
   libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
   libgl1-mesa-dev libegl1-mesa-dev \
-  mpv yt-dlp ffmpeg xdg-utils ca-certificates
+  mpv yt-dlp ffmpeg megatools xdg-utils ca-certificates
 ```
 
 Instala Rust desde <https://rustup.rs> si aún no tienes `cargo`, o actualiza tu instalación existente:
@@ -39,14 +39,14 @@ sudo dnf install gcc gcc-c++ make pkgconf-pkg-config \
   mesa-libGL-devel mesa-libEGL-devel xdg-utils
 ```
 
-Instala además `mpv`, `yt-dlp` y una distribución de FFmpeg con los códecs necesarios desde los repositorios que tengas habilitados. Su disponibilidad depende de la edición de Fedora y de los repositorios multimedia configurados.
+Instala además `mpv`, `yt-dlp`, `megatools` (para Mega) y una distribución de FFmpeg con los códecs necesarios desde los repositorios que tengas habilitados. Su disponibilidad depende de la edición de Fedora y de los repositorios multimedia configurados.
 
 ### Arch Linux
 
 ```bash
 sudo pacman -S --needed base-devel pkgconf libx11 libxi libxcursor \
   libxrandr libxinerama wayland libxkbcommon libxkbcommon-x11 mesa \
-  mpv yt-dlp ffmpeg xdg-utils
+  mpv yt-dlp ffmpeg megatools xdg-utils
 ```
 
 En las tres distribuciones, la compilación es la misma: `cargo build --release --locked`.
