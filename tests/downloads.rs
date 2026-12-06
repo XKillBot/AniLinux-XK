@@ -75,3 +75,11 @@ fn filenames_cannot_escape_download_folder() {
         downloader::key("https://example.org/1", "DUB")
     );
 }
+
+#[test]
+fn mega_only_accepts_public_file_links() {
+    assert!(downloader::is_mega_file("https://mega.nz/file/abc#key"));
+    assert!(downloader::is_mega_file("https://mega.nz/#!abc!key"));
+    assert!(!downloader::is_mega_file("https://mega.nz/folder/abc#key"));
+    assert!(!downloader::is_mega_file("https://mega.nz.evil.example/file/abc#key"));
+}

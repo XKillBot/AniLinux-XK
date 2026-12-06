@@ -234,3 +234,57 @@ async fn hls(
     progress(Some(1.0));
     Ok(())
 }
+
+/// Download a public Mega file through megatools; its protocol is encrypted and
+/// cannot be handed to the ordinary HTTP downloader. Folder links are excluded.
+pub fn is_mega_file(url: &str) -> bool {
+    let Ok(url) = network::web_url(url) else { return false };
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    matches!(host.as_str(), "mega.nz" | "mega.co.nz" | "www.mega.nz" | "www.mega.co.nz")
+        && (url.path().starts_with("/file/") || url.fragment().is_some_and(|f| f.starts_with('!')))
+}
+
+pub async fn mega(url: &str, target: &Path, cancel: CancellationToken) -> Result<PathBuf> {
+    ensure!(is_mega_file(url), "El enlace no es un archivo público de Mega");
+    ensure!(installed("megadl"), "Instala megatools para descargar archivos de Mega");
+    let tmp = target.with_extension("part");
+    let result = mega_inner(url, target, &tmp, &cancel).await;
+    if result.is_err() { let _ = tokio::fs::remove_file(&tmp).await; }
+    result
+}
+async fn mega_inner(url: &str, target: &Path, tmp: &Path, cancel: &CancellationToken) -> Result<PathBuf> {
+    use tokio::io::AsyncReadExt;
+    let mut command = tokio::process::Command::new("megadl");
+    let mut child = command.args(["--no-progress", "--path", "-", url])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .kill_on_drop(true).spawn()?;
+    let mut stdout = child.stdout.take().context("No se pudo iniciar megadl")?;
+    let mut file = tokio::fs::File::create(tmp).await?;
+    let mut buf = [0u8; 65536];
+    let mut prefix = Vec::new();
+    let mut bytes = 0u64;
+    loop {
+        let n = tokio::select! {
+            _ = cancel.cancelled() => { let _ = child.kill().await; anyhow::bail!("Descarga cancelada"); },
+            n = tokio::time::timeout(Duration::from_secs(120), stdout.read(&mut buf)) => n.context("Mega dejó de responder")??,
+        };
+        if n == 0 { break; }
+        if prefix.len() < 32 { prefix.extend_from_slice(&buf[..n.min(32 - prefix.len())]); }
+        file.write_all(&buf[..n]).await?;
+        bytes += n as u64;
+    }
+    let status = tokio::select! {
+        _ = cancel.cancelled() => { let _ = child.kill().await; anyhow::bail!("Descarga cancelada"); },
+        status = child.wait() => status?,
+    };
+    ensure!(status.success() && bytes > 0, "Mega no pudo descargar el archivo");
+    let extension = if prefix.get(4..8) == Some(b"ftyp".as_slice()) { "mp4" }
+        else if prefix.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) { "mkv" }
+        else { anyhow::bail!("El archivo de Mega no es un vídeo MP4 o Matroska"); };
+    let final_path = target.with_extension(extension);
+    ensure!(!tokio::fs::try_exists(&final_path).await?, "El archivo ya existe; no se sobrescribirá");
+    file.sync_all().await?;
+    drop(file);
+    tokio::fs::rename(tmp, &final_path).await?;
+    Ok(final_path)
+}

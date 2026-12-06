@@ -202,6 +202,18 @@ impl Tasks {
                     let cancel = cancel.clone();
                     let bus = this.bus.clone();
                     async move {
+                        if downloader::is_mega_file(&server.url) {
+                            let media = resolver::Media { url: server.url.clone(), referer: referer.clone(), headers: Default::default(), kind: resolver::MediaKind::Direct };
+                            let path = downloader::target(&root, &title, &format!("Episodio {number}"), &language, &key, &media);
+                            bus.send(Event::Planned(key.clone(), path.clone()));
+                            bus.send(Event::Progress(key.clone(), None));
+                            let actual = downloader::mega(&server.url, &path, cancel).await.map_err(|error| {
+                                eprintln!("AniLinux: Mega: {error:#}");
+                                fallback::AttemptError::Retry(error)
+                            })?;
+                            bus.send(Event::Planned(key, actual));
+                            return Ok(());
+                        }
                         let media = tokio::select! {
                             _ = cancel.cancelled() => return Err(fallback::AttemptError::Stop(anyhow::anyhow!("Cancelada"))),
                             media = resolver::resolve(&client, &d, &server, &referer) => media,

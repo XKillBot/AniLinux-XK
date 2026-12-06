@@ -204,6 +204,12 @@ async fn resolve_voe(client: &reqwest::Client, source: &str, referer: &str) -> R
 mod voe_tests {
     use super::*;
     #[test]
+    fn decodes_voe_json_configuration() {
+        let encoded = "DROH^^nJkp^^J117^^KSqy^^rJf1^^MQqW^^sJH4^^GHMZ^^BHkJ^^KJ48^^AIkc^^JHcy^^p11j^^GTc6^^oRk9^^GSqD^^CSOk^^GJ97^^FzM3^^FHcb^^omEU^^MmWd^^I2q9^^Z3OC^^sSyX^^M31W^^JzI5^^KSgq^^r1kK^^MKye^^AJD3^^FK1y^^BQk8^^KUqZ^^sJM2^^nmIC^^omun^^MUR4^^Jy15^^ZmIy^^oGuJ^^KKMS^^J2Ie^^n1gq^^rQqX^^KJ08^^sR85^^HRgz^^Z1IY^^MTkR^^oSWf^^JQIp^^sSx2^^MK1A^^sTt=";
+        let html = format!("<script type='application/json'>[\"{encoded}\"]</script>");
+        assert_eq!(voe_source(&html).as_deref(), Some("https://cdn.example.com/engine/hls2-c/yo1xkhom61ev/master.m3u8?t=example&s=123"));
+    }
+    #[test]
     fn legacy_and_invalid_voe_sources() {
         assert_eq!(voe_source(r#"var sources = {'hls':'aHR0cHM6Ly9jZG4uZXhhbXBsZS5jb20vbWFzdGVyLm0zdTg='};"#).as_deref(), Some("https://cdn.example.com/master.m3u8"));
         assert!(voe_source(r#"<script type='application/json'>["invalid"]</script>"#).is_none());
